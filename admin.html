@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Admin — Feedback Viewer</title>
+  <style>
+    :root{--bg:#f7fafc;--card:#fff;--muted:#6b7280;--accent:#0ea5e9;--danger:#dc2626}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;background:var(--bg);color:#0f172a;padding:18px}
+    .wrap{max-width:960px;margin:0 auto}
+    h1{font-size:1.1rem;margin:0 0 8px}
+    .controls{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+    input.search{padding:8px 10px;border-radius:8px;border:1px solid #e6edf3;min-width:180px}
+    button{background:var(--accent);color:#fff;border:0;padding:8px 10px;border-radius:8px;cursor:pointer}
+    .card{background:var(--card);padding:12px;border-radius:10px;box-shadow:0 1px 2px rgba(2,6,23,.04)}
+    .list{display:grid;gap:10px;margin-top:12px}
+    .item{padding:10px;border-radius:8px;border:1px solid #eef2ff;background:#fff}
+    .meta{font-size:0.85rem;color:var(--muted);margin-bottom:6px}
+    .empty{color:var(--muted)}
+    .hint{font-size:0.85rem;color:var(--muted)}
+    /* focus */
+    a:focus,input:focus,button:focus{outline:3px solid rgba(14,165,233,.15);outline-offset:2px}
+    @media(min-width:800px){ .grid{display:grid;grid-template-columns:1fr 320px;gap:12px} }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <h1>Admin — Feedback Viewer</h1>
+    <p class="hint">Read-only viewer of feedback entries. Use the refresh button to update.</p>
+
+    <div class="controls">
+      <label for="q" style="display:none">Search feedback</label>
+      <input id="q" class="search" placeholder="Search by name or message" aria-label="Search feedback" />
+      <button id="refresh">Refresh</button>
+      <button id="download">Download JSON</button>
+      <div id="status" class="hint" aria-live="polite" style="margin-left:8px"></div>
+    </div>
+
+    <div class="card grid">
+      <section>
+        <h2 style="font-size:0.95rem;margin:0 0 8px">All entries</h2>
+        <div id="list" class="list" aria-live="polite" aria-atomic="true"></div>
+      </section>
+
+      <aside>
+        <h3 style="font-size:0.95rem;margin:0 0 8px">Summary</h3>
+        <div class="card">
+          <div class="meta">Total entries: <span id="total">0</span></div>
+          <div class="meta">Newest: <span id="newest">—</span></div>
+          <div class="meta">Oldest: <span id="oldest">—</span></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <script>
+    (function(){
+      const API = '/api/feedback';
+      const q = document.getElementById('q');
+      const refreshBtn = document.getElementById('refresh');
+      const downloadBtn = document.getElementById('download');
+      const listEl = document.getElementById('list');
+      const status = document.getElementById('status');
+      const totalEl = document.getElementById('total');
+      const newestEl = document.getElementById('newest');
+      const oldestEl = document.getElementById('oldest');
+
+      let entries = [];
+
+      function showStatus(msg){ status.textContent = msg; setTimeout(()=>{ if(status.textContent===msg) status.textContent=''; },3000); }
+
+      function render(items){
+        listEl.innerHTML = '';
+        if(!items || items.length===0){ listEl.innerHTML = '<div class="empty">No entries</div>'; totalEl.textContent = '0'; newestEl.textContent='—'; oldestEl.textContent='—'; return; }
+        items.forEach(it=>{
+          const item = document.createElement('article'); item.className='item';
+          const meta = document.createElement('div'); meta.className='meta';
+          const name = it.name || 'Anonymous';
+          const created = it.createdAt || it.created_at || it.timestamp || '';
+          meta.textContent = name + (created ? ' • ' + new Date(created).toLocaleString() : '');
+          const msg = document.createElement('div'); msg.textContent = it.message || '';
+          item.appendChild(meta); item.appendChild(msg);
+          listEl.appendChild(item);
+        });
+        totalEl.textContent = String(items.length);
+        const times = items.map(i=> new Date(i.createdAt||i.created_at||i.timestamp).getTime()||0 ).filter(t=>t>0);
+        if(times.length){ const sorted = times.slice().sort((a,b)=>b-a); newestEl.textContent = new Date(sorted[0]).toLocaleString(); oldestEl.textContent = new Date(sorted[sorted.length-1]).toLocaleString(); } else { newestEl.textContent='—'; oldestEl.textContent='—'; }
+      }
+
+      function sortNewestFirst(arr){
+        const copy = arr.slice();
+        const hasTime = copy.some(i=>i && (i.createdAt||i.created_at||i.timestamp));
+        if(hasTime) copy.sort((a,b)=>{ return (new Date(b.createdAt||b.created_at||b.timestamp).getTime()||0) - (new Date(a.createdAt||a.created_at||a.timestamp).getTime()||0); });
+        else copy.reverse();
+        return copy;
+      }
+
+      async function load(){
+        try{
+          showStatus('Loading...');
+          const res = await fetch(API, {cache:'no-store'});
+          if(!res.ok) throw new Error('Network: ' + res.status);
+          const data = await res.json();
+          if(!Array.isArray(data)) throw new Error('Unexpected response');
+          entries = sortNewestFirst(data);
+          render(entries);
+          showStatus('Loaded');
+        }catch(e){ render([]); showStatus('Failed to load'); console.error(e); }
+      }
+
+      q.addEventListener('input', ()=>{
+        const v = q.value.trim().toLowerCase();
+        if(!v) return render(entries);
+        const filtered = entries.filter(it=> (it.name||'').toLowerCase().includes(v) || (it.message||'').toLowerCase().includes(v));
+        render(filtered);
+      });
+
+      refreshBtn.addEventListener('click', ()=> load());
+
+      downloadBtn.addEventListener('click', ()=>{
+        const blob = new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = 'feedback.json'; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      });
+
+      // initial
+      load();
+    })();
+  </script>
+</body>
+</html>

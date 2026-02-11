@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Customer Feedback Portal - User View</title>
+  <style>
+    :root{
+      --bg:#f7fafc;--card:#ffffff;--muted:#6b7280;--accent:#2563eb;--danger:#dc2626;--success:#16a34a;
+    }
+    html,body{height:100%;}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial;line-height:1.4;background:var(--bg);color:#111827;padding:20px;}
+    .wrap{max-width:760px;margin:0 auto}
+    h1{font-size:1.25rem;margin:0 0 12px}
+    p.lead{margin:0 0 18px;color:var(--muted)}
+
+    /* Card */
+    .card{background:var(--card);border-radius:10px;padding:16px;box-shadow:0 1px 2px rgba(0,0,0,.04);}
+
+    form{display:grid;gap:12px}
+    label{display:block;font-weight:600;margin-bottom:6px}
+    input[type=text],textarea{width:100%;padding:10px;border:1px solid #e5e7eb;border-radius:8px;font-size:0.95rem}
+    textarea{min-height:110px;resize:vertical}
+    .row{display:flex;gap:12px;flex-wrap:wrap}
+
+    .hint{font-size:0.85rem;color:var(--muted)}
+    .error{color:var(--danger);font-size:0.85rem;margin-top:6px}
+
+    button[type=submit]{background:var(--accent);color:#fff;padding:10px 14px;border-radius:8px;border:0;font-weight:700;cursor:pointer}
+    button[disabled]{opacity:.6;cursor:default}
+
+    /* Feedback list */
+    .list{margin-top:18px;display:grid;gap:10px}
+    .item{padding:12px;border-radius:8px;background:#fbfdff;border:1px solid #eef2ff}
+    .meta{font-size:0.85rem;color:var(--muted);margin-bottom:6px}
+
+    /* Toasts */
+    .toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:999}
+    .toast{padding:10px 12px;border-radius:8px;color:#fff;box-shadow:0 6px 18px rgba(2,6,23,.08);min-width:200px}
+    .toast.success{background:var(--success)}
+    .toast.error{background:var(--danger)}
+    .toast.info{background:#374151}
+
+    /* focus states */
+    input:focus,textarea:focus,button:focus{outline:3px solid rgba(37,99,235,.15);outline-offset:2px}
+
+    /* small screens spacing */
+    @media(min-width:720px){
+      .row .col-6{flex:1}
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <h1>Customer Feedback Portal</h1>
+    <p class="lead">Share your thoughts — we read them. Submissions are public below.</p>
+
+    <section class="card" aria-labelledby="form-heading">
+      <h2 id="form-heading" style="font-size:1rem;margin:0 0 10px">Leave Feedback</h2>
+
+      <form id="feedbackForm" novalidate>
+        <div class="row">
+          <div class="col-6" style="flex:1;min-width:160px">
+            <label for="name">Name</label>
+            <input id="name" name="name" type="text" autocomplete="name" required aria-describedby="name-error" />
+            <div id="name-error" class="error" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <div>
+          <label for="message">Message</label>
+          <textarea id="message" name="message" maxlength="500" required aria-describedby="message-error"></textarea>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
+            <div id="message-error" class="error" aria-live="polite"></div>
+            <div class="hint" id="char-count">0 / 500</div>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:10px;align-items:center">
+          <button type="submit" id="submitBtn">Submit feedback</button>
+          <div class="hint">Your name and message are public.</div>
+        </div>
+      </form>
+    </section>
+
+    <section aria-live="polite" aria-atomic="true">
+      <h2 style="margin:18px 0 8px;font-size:1rem">Latest Feedback</h2>
+      <div id="feedbackList" class="list" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <div class="toasts" id="toasts" aria-live="polite" aria-atomic="true"></div>
+
+  <script>
+    (function(){
+      const API_URL = 'http://localhost:3000/api/feedback';
+      const form = document.getElementById('feedbackForm');
+      const nameInput = document.getElementById('name');
+      const messageInput = document.getElementById('message');
+      const nameError = document.getElementById('name-error');
+      const messageError = document.getElementById('message-error');
+      const charCount = document.getElementById('char-count');
+      const feedbackList = document.getElementById('feedbackList');
+      const toasts = document.getElementById('toasts');
+      const submitBtn = document.getElementById('submitBtn');
+
+      function showToast(text, type='info', timeout=4500){
+        const t = document.createElement('div');
+        t.className = 'toast ' + type;
+        t.textContent = text;
+        t.setAttribute('role','status');
+        toasts.appendChild(t);
+        setTimeout(()=>{ t.style.opacity='0'; t.addEventListener('transitionend',()=>t.remove()); }, timeout);
+        // remove after timeout + small delay
+        setTimeout(()=>{ if(t && t.parentNode) t.remove(); }, timeout + 600);
+      }
+
+      function setFieldError(inputEl, errEl, msg){
+        if(msg){
+          errEl.textContent = msg;
+          inputEl.setAttribute('aria-invalid','true');
+          inputEl.classList.add('invalid');
+        } else {
+          errEl.textContent = '';
+          inputEl.removeAttribute('aria-invalid');
+          inputEl.classList.remove('invalid');
+        }
+      }
+
+      function validate(){
+        let ok = true;
+        const name = nameInput.value.trim();
+        const message = messageInput.value.trim();
+        if(!name){ setFieldError(nameInput, nameError, 'Please enter your name.'); ok=false; } else setFieldError(nameInput,nameError,'');
+        if(!message){ setFieldError(messageInput, messageError, 'Please enter a message.'); ok=false; }
+        else if(message.length > 500){ setFieldError(messageInput, messageError, 'Message must be 500 characters or less.'); ok=false; }
+        else setFieldError(messageInput, messageError, '');
+        return ok;
+      }
+
+      messageInput.addEventListener('input', ()=>{
+        charCount.textContent = messageInput.value.length + ' / 500';
+        if(messageError.textContent) validate();
+      });
+      nameInput.addEventListener('input', ()=>{ if(nameError.textContent) validate(); });
+
+      async function fetchLatest(){
+        try{
+          const res = await fetch(API_URL, {cache:'no-store'});
+          if(!res.ok) throw new Error('Network error: ' + res.status);
+          let data;
+          try{ data = await res.json(); } catch(e){ throw new Error('Invalid JSON response'); }
+          if(!Array.isArray(data)) throw new Error('Unexpected response format');
+
+          // Sort newest first if timestamps exist
+          const sorted = data.slice();
+          const hasTime = sorted.some(i=>i && (i.createdAt || i.created_at || i.timestamp));
+          if(hasTime){
+            sorted.sort((a,b)=>{
+              const ta = new Date(a.createdAt || a.created_at || a.timestamp).getTime()||0;
+              const tb = new Date(b.createdAt || b.created_at || b.timestamp).getTime()||0;
+              return tb - ta;
+            });
+          } else {
+            sorted.reverse();
+          }
+
+          const limited = sorted.slice(0,5);
+          renderList(limited);
+        } catch(err){
+          renderList([]);
+          showToast(err.message||'Failed to load feedback','error');
+        }
+      }
+
+      function renderList(items){
+        feedbackList.innerHTML = '';
+        if(!items || items.length === 0){
+          const p = document.createElement('div'); p.className='hint'; p.textContent='No feedback yet.'; feedbackList.appendChild(p); return;
+        }
+        items.forEach(item=>{
+          const div = document.createElement('article'); div.className='item';
+          const meta = document.createElement('div'); meta.className='meta';
+          const name = item && item.name ? item.name : 'Anonymous';
+          let timeText = '';
+          const t = item && (item.createdAt||item.created_at||item.timestamp);
+          if(t){
+            const d = new Date(t);
+            if(!isNaN(d)) timeText = ' • ' + d.toLocaleString();
+          }
+          meta.textContent = name + (timeText || '');
+          const msg = document.createElement('div'); msg.textContent = item && item.message ? item.message : '';
+          div.appendChild(meta); div.appendChild(msg);
+          feedbackList.appendChild(div);
+        });
+      }
+
+      form.addEventListener('submit', async function(ev){
+        ev.preventDefault();
+        if(!validate()) return;
+        submitBtn.disabled = true; submitBtn.setAttribute('aria-busy','true');
+
+        try{
+          const payload = { name: nameInput.value.trim(), message: messageInput.value.trim() };
+          const res = await fetch(API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          if(!res.ok){
+            let errText = 'Submission failed: ' + res.status;
+            try{ const j = await res.json(); if(j && j.message) errText = j.message; } catch(e){}
+            throw new Error(errText);
+          }
+          try{ await res.json(); } catch(e){ /* ignore invalid payload on success */ }
+          showToast('Feedback submitted — thank you!', 'success');
+          form.reset(); charCount.textContent = '0 / 500';
+          setFieldError(nameInput,nameError,''); setFieldError(messageInput,messageError,'');
+          await fetchLatest();
+        } catch(err){
+          showToast(err.message || 'Failed to submit feedback', 'error');
+        } finally{
+          submitBtn.disabled = false; submitBtn.removeAttribute('aria-busy');
+        }
+      });
+
+      // initial load
+      fetchLatest();
+    })();
+  </script>
+</body>
+</html>
